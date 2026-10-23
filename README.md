@@ -1,15 +1,16 @@
 # Agenda — Rotina & Metas
 
-App pessoal de agenda: rotina diária por horário, lembretes, calendário do mês e metas de longo/médio/curto prazo. Feito só com HTML, CSS e JavaScript puro — não precisa de Node, build, nem backend.
+App pessoal de agenda: rotina diária por horário, lembretes, calendário do mês, metas de longo/médio/curto prazo e um grafo de conexões entre elas. Interface e lógica em HTML, CSS e JavaScript puro (sem Node, sem build) — a sincronização entre aparelhos usa Firebase (Auth + Firestore).
 
 ## Arquivos
 
 - `index.html` — o app inteiro (interface + lógica)
 - `manifest.json` — descreve o app para o celular poder "instalar" (nome, ícone, cores)
 - `service-worker.js` — permite o app carregar offline e ser instalado como PWA
+- `firestore.rules` — regra do Firestore: cada usuário só lê/escreve o próprio documento (`users/{uid}`)
 - `icon-192.png` / `icon-512.png` — ícones do app
 
-Os dados (tarefas, lembretes, metas) ficam salvos no `localStorage` do navegador — ou seja, **no aparelho/navegador onde você usa o app**, não numa conta na nuvem. Se limpar os dados do navegador, perde o que foi salvo.
+Os dados (tarefas, lembretes, metas, conexões) são salvos no Firestore, na conta com a qual você fizer login (e-mail/senha ou Google) — por isso sincronizam entre aparelhos. Uma cópia fica também no `localStorage` do navegador, usada como cache local e fallback offline (o app mostra essa cópia instantaneamente ao abrir, e assume o Firestore como fonte de verdade assim que o login resolver). Sem login, os dados ficam só nesse cache local do navegador.
 
 ---
 
@@ -85,6 +86,7 @@ Depois disso, o app abre como qualquer outro instalado: ícone próprio, sem bar
 
 ## Observações importantes
 
-- **Dados não sincronizam entre aparelhos.** Se você instalar no celular e no notebook, cada um terá sua própria lista salva localmente. Para sincronizar entre dispositivos seria necessário um backend com banco de dados (ex: Firebase, Supabase) — posso ajudar a montar isso se quiser evoluir o app nessa direção.
-- **Backup:** como tudo fica no navegador, é uma boa ideia não depender só disso para informações críticas. Se quiser, posso adicionar um botão de "exportar/importar dados" em JSON.
+- **Dados sincronizam entre aparelhos** desde que você faça login com a mesma conta (e-mail/senha ou Google) em cada um — a sincronização é em tempo real via Firestore. Sem login, cada aparelho guarda sua própria cópia só localmente.
+- **Backup:** o Firestore é a fonte de verdade quando logado, mas não existe hoje um botão de exportar/importar dados em JSON — se quiser um backup manual adicional, posso adicionar isso.
+- **Regras de acesso:** `firestore.rules` restringe cada conta ao próprio documento. Qualquer alteração nesse arquivo precisa ser publicada manualmente no Firebase Console (Firestore → Regras) — este repositório não tem `firebase.json`/CLI configurado para deploy automático.
 - **HTTPS é obrigatório** para instalar como app — por isso o passo de publicar online é necessário; não dá para instalar direto do arquivo local no celular.
