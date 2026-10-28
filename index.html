@@ -895,21 +895,35 @@ function loadLocalCache(){
   migrateData();
 }
 
+// Fábrica única do shape de Tarefa: todo campo tem um default aqui, então nenhum ponto de
+// criação (addTask, captura rápida, classificação, migração) precisa repetir essa lista.
+// `partial` pode trazer qualquer subconjunto de campos (inclusive `id`, pra reaproveitar
+// num objeto já existente) — o que não vier em `partial` cai no default.
+function createTask(partial){
+  return Object.assign({
+    id: uid(),
+    date: null,
+    time: null,
+    priority: null,
+    text: '',
+    done: false,
+    goal_id: null,
+    frequency: 'none',
+    days: [],
+    completions: {},
+    anchor_task_id: null,
+    dificil: false,
+    subtasks: []
+  }, partial || {});
+}
+
 // Preenche campos novos (goal_id, created) em dados salvos antes dessas funcionalidades existirem.
 // Importante: usa "=== undefined" (não "!t.date") para não confundir tarefa antiga (sem campo)
 // com tarefa intencionalmente não classificada (date explicitamente null).
 function migrateData(){
   data.tasks.forEach(t=>{
     if(t.date === undefined) t.date = todayStr();
-    if(t.time === undefined) t.time = null;
-    if(t.priority === undefined) t.priority = null;
-    if(t.goal_id === undefined) t.goal_id = null;
-    if(t.frequency === undefined) t.frequency = 'none';
-    if(t.days === undefined) t.days = [];
-    if(t.completions === undefined) t.completions = {};
-    if(t.anchor_task_id === undefined) t.anchor_task_id = null;
-    if(t.dificil === undefined) t.dificil = false;
-    if(t.subtasks === undefined) t.subtasks = [];
+    Object.assign(t, createTask(t));
   });
   ['longo','medio','curto'].forEach(key=>{
     (data.goals[key] || []).forEach(g=>{
@@ -1329,16 +1343,14 @@ function renderTimeline(containerId, dateStr){
 function addTask(dateStr, time, priority, text, opts){
   if(!text || !time || !dateStr) return;
   opts = opts || {};
-  data.tasks.push({
-    id: uid(), date: dateStr, time, priority, text, done:false,
+  data.tasks.push(createTask({
+    date: dateStr, time, priority, text,
     goal_id: opts.goalId || null,
     frequency: opts.frequency || 'none',
     days: opts.days || [],
-    completions: {},
     anchor_task_id: opts.anchorTaskId || null,
-    dificil: !!opts.dificil,
-    subtasks: []
-  });
+    dificil: !!opts.dificil
+  }));
   save();
 }
 
@@ -1414,8 +1426,7 @@ document.getElementById('add-task-btn').addEventListener('click', ()=>{
       const adv = readAdvancedOptions('new');
       t.frequency = adv.frequency; t.days = adv.days;
       t.anchor_task_id = adv.anchorTaskId; t.dificil = adv.dificil;
-      if(!t.completions) t.completions = {};
-      if(!t.subtasks) t.subtasks = [];
+      Object.assign(t, createTask(t));
       exitFormMode();
       save(); renderAll();
     }
@@ -1509,7 +1520,7 @@ document.getElementById('qc-form').addEventListener('submit', e=>{
   e.preventDefault();
   const text = qcText.value.trim();
   if(!text) return;
-  data.tasks.push({ id: uid(), date: null, time: null, priority: null, text, done:false, goal_id: null });
+  data.tasks.push(createTask({ text }));
   save();
   qcOverlay.classList.remove('open');
   renderUnclassified();
