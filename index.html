@@ -29,6 +29,19 @@
     --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
   *{box-sizing:border-box;}
+
+  /* ---- Acessibilidade e toque (não altera a aparência visual) ----
+     1) Alvo de toque mínimo de 44x44px em todo botão: a área extra é um pseudo-elemento
+        sem fundo/borda/conteúdo, centrado sobre o botão visível — não muda o tamanho
+        nem a cor de nenhum botão, só a área clicável/tocável ao redor dele.
+     2) Foco visível e consistente com o design (anel dourado) ao navegar por teclado,
+        via :focus-visible — não aparece em clique de mouse/toque, só em foco por teclado. */
+  button{position:relative;}
+  button::after{content:'';position:absolute;top:50%;left:50%;width:max(44px,100%);height:max(44px,100%);transform:translate(-50%,-50%);}
+  a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible{
+    outline:2px solid var(--brass);outline-offset:2px;
+  }
+
   body{margin:0;background:var(--ink);color:var(--paper);font-family:var(--sans);min-height:100vh;}
   .wrap{max-width:920px;margin:0 auto;padding:28px 20px 80px;}
   header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:22px;flex-wrap:wrap;gap:10px;}
@@ -65,6 +78,8 @@
   .task-card:hover .edit,.task-card:hover .del{opacity:0.7;}
   .task-card .edit:hover{color:var(--brass);}
   .task-card .del:hover{color:var(--alta);}
+  /* Sem hover (toque): fica sempre visível, na mesma opacidade que apareceria no hover. */
+  @media(hover:none){ .task-card .edit,.task-card .del{opacity:0.7;} }
   .task-card.editing{background:var(--panel-raised);border:1px dashed var(--brass);}
   .task-edit-form{flex:1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
   .task-edit-form input[type=time],.task-edit-form select{background:var(--ink);border:1px solid var(--line);color:var(--paper);padding:6px 8px;border-radius:6px;font-family:var(--sans);font-size:0.82rem;}
@@ -133,6 +148,7 @@
   .goal-item:hover .edit,.goal-item:hover .del{opacity:0.6;}
   .goal-item .edit:hover{color:var(--brass);}
   .goal-item .del:hover{color:var(--alta);}
+  @media(hover:none){ .goal-item .edit,.goal-item .del{opacity:0.6;} }
   .goal-item.editing{background:var(--panel-raised);border:1px dashed var(--brass);}
   .goal-edit-form{flex:1;display:flex;gap:6px;}
   .goal-edit-form input{flex:1;background:var(--ink);border:1px solid var(--line);color:var(--paper);padding:6px 10px;border-radius:6px;font-size:0.85rem;}
@@ -269,6 +285,7 @@
   .subtask-del{background:none;border:none;color:var(--muted);cursor:pointer;font-size:0.9rem;opacity:0;transition:opacity .15s;}
   .subtask-row:hover .subtask-del{opacity:0.7;}
   .subtask-del:hover{color:var(--alta);}
+  @media(hover:none){ .subtask-del{opacity:0.7;} }
   .empty-subtasks{color:var(--muted);font-size:0.78rem;font-style:italic;opacity:0.6;padding:2px 0;}
   .subtask-add{display:flex;gap:6px;margin-top:6px;}
   .subtask-add input{flex:1;background:var(--ink);border:1px solid var(--line);color:var(--paper);padding:6px 10px;border-radius:6px;font-size:0.8rem;}
@@ -395,15 +412,15 @@
     </div>
     <div class="add-form">
       <div class="form-context" id="form-context" style="display:none;"></div>
-      <input type="date" id="new-date" style="display:none;">
-      <input type="time" id="new-time" value="08:00">
-      <select id="new-priority">
+      <input type="date" id="new-date" style="display:none;" aria-label="Data da tarefa">
+      <input type="time" id="new-time" value="08:00" aria-label="Horário">
+      <select id="new-priority" aria-label="Prioridade">
         <option value="alta">Alta</option>
         <option value="media" selected>Média</option>
         <option value="baixa">Baixa</option>
         <option value="lembrete">Lembrete</option>
       </select>
-      <input type="text" id="new-text" placeholder="O que precisa fazer?">
+      <input type="text" id="new-text" placeholder="O que precisa fazer?" aria-label="O que precisa fazer?">
       <button id="add-task-btn">Adicionar</button>
       <button type="button" id="cancel-form-mode" class="cancel" style="display:none;">Cancelar</button>
       <div id="new-adv-placeholder"></div>
@@ -420,9 +437,9 @@
     <div class="cal-layout">
       <div class="cal-main">
         <div class="cal-header">
-          <button id="cal-prev">‹</button>
+          <button id="cal-prev" aria-label="Mês anterior">‹</button>
           <span id="cal-label"></span>
-          <button id="cal-next">›</button>
+          <button id="cal-next" aria-label="Próximo mês">›</button>
         </div>
         <div class="cal-legend">
           <span><i class="dot dot-alta"></i>Alta</span>
@@ -434,17 +451,17 @@
         <div class="cal-hint" id="cal-hint">Clique em um dia para ver ou anotar compromissos.</div>
       </div>
       <div class="cal-panel" id="cal-panel">
-        <button class="cal-panel-close" id="cal-panel-close">×</button>
+        <button class="cal-panel-close" id="cal-panel-close" aria-label="Fechar">×</button>
         <h3 id="cal-panel-title"></h3>
         <div class="add-form">
-          <input type="time" id="cal-new-time" value="08:00">
-          <select id="cal-new-priority">
+          <input type="time" id="cal-new-time" value="08:00" aria-label="Horário">
+          <select id="cal-new-priority" aria-label="Prioridade">
             <option value="alta">Alta</option>
             <option value="media" selected>Média</option>
             <option value="baixa">Baixa</option>
             <option value="lembrete">Lembrete</option>
           </select>
-          <input type="text" id="cal-new-text" placeholder="O que foi anotado nesse dia?">
+          <input type="text" id="cal-new-text" placeholder="O que foi anotado nesse dia?" aria-label="O que foi anotado nesse dia?">
           <button id="cal-add-task-btn">Adicionar</button>
           <div id="cal-new-adv-placeholder"></div>
         </div>
@@ -460,8 +477,8 @@
         <div class="sub">Meses / anos</div>
         <div id="goals-longo"></div>
         <div class="goal-add">
-          <input type="text" id="input-longo" placeholder="Nova meta...">
-          <button data-list="longo">+</button>
+          <input type="text" id="input-longo" placeholder="Nova meta..." aria-label="Nova meta de longo prazo">
+          <button data-list="longo" aria-label="Adicionar meta de longo prazo">+</button>
         </div>
       </div>
       <div class="goal-col">
@@ -469,8 +486,8 @@
         <div class="sub">Semanas / mês</div>
         <div id="goals-medio"></div>
         <div class="goal-add">
-          <input type="text" id="input-medio" placeholder="Nova meta...">
-          <button data-list="medio">+</button>
+          <input type="text" id="input-medio" placeholder="Nova meta..." aria-label="Nova meta de médio prazo">
+          <button data-list="medio" aria-label="Adicionar meta de médio prazo">+</button>
         </div>
       </div>
       <div class="goal-col">
@@ -478,8 +495,8 @@
         <div class="sub">Hoje / esta semana</div>
         <div id="goals-curto"></div>
         <div class="goal-add">
-          <input type="text" id="input-curto" placeholder="Nova meta...">
-          <button data-list="curto">+</button>
+          <input type="text" id="input-curto" placeholder="Nova meta..." aria-label="Nova meta de curto prazo">
+          <button data-list="curto" aria-label="Adicionar meta de curto prazo">+</button>
         </div>
       </div>
     </div>
@@ -494,15 +511,15 @@
 
     <h2 class="review-heading">Planejar a semana</h2>
     <div class="add-form">
-      <input type="date" id="review-new-date">
-      <input type="time" id="review-new-time" value="08:00">
-      <select id="review-new-priority">
+      <input type="date" id="review-new-date" aria-label="Data da tarefa">
+      <input type="time" id="review-new-time" value="08:00" aria-label="Horário">
+      <select id="review-new-priority" aria-label="Prioridade">
         <option value="alta">Alta</option>
         <option value="media" selected>Média</option>
         <option value="baixa">Baixa</option>
         <option value="lembrete">Lembrete</option>
       </select>
-      <input type="text" id="review-new-text" placeholder="Tarefa da próxima semana...">
+      <input type="text" id="review-new-text" placeholder="Tarefa da próxima semana..." aria-label="Tarefa da próxima semana">
       <button id="review-add-task-btn">Adicionar</button>
       <div id="review-new-adv-placeholder"></div>
     </div>
@@ -516,7 +533,7 @@
   <div class="qc-modal">
     <h3 class="qc-title">Captura rápida</h3>
     <form id="qc-form">
-      <input type="text" id="qc-text" placeholder="O que você precisa lembrar?" autocomplete="off">
+      <input type="text" id="qc-text" placeholder="O que você precisa lembrar?" autocomplete="off" aria-label="O que você precisa lembrar?">
       <div class="qc-actions">
         <button type="button" id="qc-cancel" class="cancel">Cancelar</button>
         <button type="submit" id="qc-submit">Adicionar</button>
@@ -535,7 +552,7 @@
 
 <div class="consistency-overlay" id="consistency-overlay">
   <div class="consistency-modal">
-    <button class="cal-panel-close" id="consistency-close" type="button">×</button>
+    <button class="cal-panel-close" id="consistency-close" type="button" aria-label="Fechar">×</button>
     <h3 class="consistency-title">Últimos 14 dias</h3>
     <div class="consistency-list" id="consistency-list"></div>
   </div>
@@ -554,7 +571,7 @@
       </div>
     </div>
     <div class="connections-panel" id="connections-panel">
-      <button type="button" class="conn-panel-close" id="connections-panel-close">×</button>
+      <button type="button" class="conn-panel-close" id="connections-panel-close" aria-label="Fechar">×</button>
       <div id="connections-panel-content"></div>
     </div>
   </div>
@@ -569,8 +586,8 @@
       <button type="button" class="auth-tab" data-mode="signup">Criar conta</button>
     </div>
     <form id="auth-form">
-      <input type="email" id="auth-email" placeholder="E-mail" required autocomplete="email">
-      <input type="password" id="auth-password" placeholder="Senha" required autocomplete="current-password" minlength="6">
+      <input type="email" id="auth-email" placeholder="E-mail" required autocomplete="email" aria-label="E-mail">
+      <input type="password" id="auth-password" placeholder="Senha" required autocomplete="current-password" minlength="6" aria-label="Senha">
       <div class="auth-error" id="auth-error"></div>
       <button type="submit" id="auth-submit">Entrar</button>
     </form>
@@ -719,7 +736,7 @@ function advancedOptionsHtml(prefix){
     <div class="adv-toggle-wrap"><a href="#" class="adv-toggle" data-prefix="${prefix}">mais opções</a></div>
     <div class="adv-options" id="${prefix}-adv" style="display:none;">
       <div class="adv-row">
-        <label>Repetir</label>
+        <label for="${prefix}-freq">Repetir</label>
         <select id="${prefix}-freq">
           <option value="none">Nunca</option>
           <option value="daily">Todo dia</option>
@@ -730,7 +747,7 @@ function advancedOptionsHtml(prefix){
         ${weekdayLabels.map((label,i)=>`<label class="day-check"><input type="checkbox" class="${prefix}-day" value="${i}">${label}</label>`).join('')}
       </div>
       <div class="adv-row">
-        <label>Ancorar em</label>
+        <label for="${prefix}-anchor">Ancorar em</label>
         <select id="${prefix}-anchor"><option value="">Nenhuma</option></select>
       </div>
       <div class="adv-row">
@@ -1071,7 +1088,7 @@ function subtasksPanelHtml(t){
     <div class="subtask-row">
       <input type="checkbox" ${s.done?'checked':''} class="subtask-check" data-task-id="${t.id}" data-sub-id="${s.id}">
       <span class="subtask-txt ${s.done?'done':''}">${escapeHtml(s.text)}</span>
-      <button class="subtask-del" data-task-id="${t.id}" data-sub-id="${s.id}">×</button>
+      <button class="subtask-del" data-task-id="${t.id}" data-sub-id="${s.id}" aria-label="Excluir passo">×</button>
     </div>
   `).join('');
   const canAddMore = subtasks.length < 5;
@@ -1080,8 +1097,8 @@ function subtasksPanelHtml(t){
       ${rows || '<div class="empty-subtasks">Nenhum passo ainda.</div>'}
       ${canAddMore ? `
         <div class="subtask-add">
-          <input type="text" class="subtask-input" data-task-id="${t.id}" placeholder="Novo passo...">
-          <button type="button" class="subtask-add-btn" data-task-id="${t.id}">+</button>
+          <input type="text" class="subtask-input" data-task-id="${t.id}" placeholder="Novo passo..." aria-label="Novo passo">
+          <button type="button" class="subtask-add-btn" data-task-id="${t.id}" aria-label="Adicionar passo">+</button>
         </div>
       ` : ''}
     </div>
@@ -1094,11 +1111,11 @@ function taskCardMarkup(t){
     return `
       <div class="task-card editing" data-id="${t.id}">
         <div class="task-edit-form">
-          <input type="time" class="edit-time" value="${t.time}">
-          <select class="edit-priority">
+          <input type="time" class="edit-time" value="${t.time}" aria-label="Horário">
+          <select class="edit-priority" aria-label="Prioridade">
             ${PRIORITIES.map(p=>`<option value="${p}" ${p===t.priority?'selected':''}>${p.charAt(0).toUpperCase()+p.slice(1)}</option>`).join('')}
           </select>
-          <input type="text" class="edit-text" value="${escapeHtml(t.text)}">
+          <input type="text" class="edit-text" value="${escapeHtml(t.text)}" aria-label="Descrição da tarefa">
           <button class="save-edit">Salvar</button>
           <button type="button" class="cancel cancel-edit">Cancelar</button>
           ${advancedOptionsHtml('edit')}
@@ -1118,8 +1135,8 @@ function taskCardMarkup(t){
           ${anchorNoteHtml(t)}
         </div>
         <span class="tag">${t.priority}</span>
-        <button class="edit task-edit">✎</button>
-        <button class="del task-del">×</button>
+        <button class="edit task-edit" aria-label="Editar tarefa">✎</button>
+        <button class="del task-del" aria-label="Excluir tarefa">×</button>
       </div>
       <div class="task-extra">
         <button type="button" class="subtasks-toggle" data-id="${t.id}">${subtasks.length ? `Passos (${doneCount}/${subtasks.length})` : 'Quebrar em passos'}</button>
@@ -1472,7 +1489,7 @@ function renderUnclassified(){
     card.innerHTML = `
       <span class="txt">${escapeHtml(t.text)}</span>
       <button class="classify-btn">Classificar</button>
-      <button class="unclassified-del">×</button>
+      <button class="unclassified-del" aria-label="Excluir item">×</button>
     `;
     list.appendChild(card);
   });
@@ -1608,7 +1625,7 @@ function renderGoals(){
         item.className = 'goal-item editing';
         item.innerHTML = `
           <div class="goal-edit-form">
-            <input type="text" class="edit-goal-text" value="${escapeHtml(g.text)}" data-id="${g.id}" data-key="${key}">
+            <input type="text" class="edit-goal-text" value="${escapeHtml(g.text)}" data-id="${g.id}" data-key="${key}" aria-label="Texto da meta">
             <button class="save-goal-edit" data-id="${g.id}" data-key="${key}">Salvar</button>
             <button type="button" class="cancel cancel-goal-edit">Cancelar</button>
           </div>
@@ -1626,8 +1643,8 @@ function renderGoals(){
               <button class="goal-schedule-btn" data-id="${g.id}" data-key="${key}">+ Agendar próximo passo</button>
             </div>
           </div>
-          <button class="edit goal-edit" data-id="${g.id}" data-key="${key}">✎</button>
-          <button class="del goal-del" data-id="${g.id}" data-key="${key}">×</button>
+          <button class="edit goal-edit" data-id="${g.id}" data-key="${key}" aria-label="Editar meta">✎</button>
+          <button class="del goal-del" data-id="${g.id}" data-key="${key}" aria-label="Excluir meta">×</button>
         `;
       }
       el.appendChild(item);
@@ -2070,16 +2087,16 @@ function renderConnectionsPanel(){
         return `
           <div class="conn-link-row">
             <span class="conn-link-label">${otherLabel}${c.label ? ` <em>(${escapeHtml(c.label)})</em>` : ''}</span>
-            ${c.kind === 'manual' ? `<button class="conn-link-remove" data-link-id="${c.linkId}">×</button>` : '<span class="conn-link-auto">auto</span>'}
+            ${c.kind === 'manual' ? `<button class="conn-link-remove" data-link-id="${c.linkId}" aria-label="Remover vínculo">×</button>` : '<span class="conn-link-auto">auto</span>'}
           </div>
         `;
       }).join('') : '<div class="empty-goal">Sem conexões ainda.</div>'}
     </div>
     <button type="button" id="conn-add-btn" class="conn-add-btn">+ Conectar</button>
     <div id="conn-add-form" class="conn-add-form" style="display:none;">
-      <input type="text" id="conn-search" placeholder="Buscar meta ou tarefa..." autocomplete="off">
+      <input type="text" id="conn-search" placeholder="Buscar meta ou tarefa..." autocomplete="off" aria-label="Buscar meta ou tarefa">
       <div id="conn-search-results" class="conn-search-results"></div>
-      <input type="text" id="conn-label-input" placeholder="Rótulo (opcional): ex. depende de">
+      <input type="text" id="conn-label-input" placeholder="Rótulo (opcional): ex. depende de" aria-label="Rótulo do vínculo (opcional)">
       <div class="conn-add-actions">
         <button type="button" id="conn-add-cancel">Cancelar</button>
       </div>
