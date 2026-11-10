@@ -640,7 +640,36 @@ focusMode = focusMode === null ? true : focusMode === 'on';
 const PRIORITIES = ['alta','media','baixa','lembrete'];
 
 const dateEl = document.getElementById('today-date');
-dateEl.textContent = new Date().toLocaleDateString('pt-BR', { weekday:'long', day:'2-digit', month:'long' });
+function updateDateHeader(){
+  dateEl.textContent = new Date().toLocaleDateString('pt-BR', { weekday:'long', day:'2-digit', month:'long' });
+}
+updateDateHeader();
+
+// ---- Virada do dia ----
+// Sem isso, o cabeçalho (e tudo que depende de "hoje": Foco do dia, constância/streak,
+// destaque no calendário) ficaria parado na data de quando a aba foi aberta. Reagenda a
+// si mesmo a cada chamada (em vez de um setInterval fixo de 24h) pra não acumular atraso
+// se o timer for suspenso com a aba em segundo plano — nesse caso, o visibilitychange ao
+// voltar pra aba já dispara o refresh na hora e reagenda o próximo a partir daí.
+let midnightTimer = null;
+function msUntilNextMidnight(){
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2);
+  return next - now;
+}
+function scheduleMidnightRefresh(){
+  clearTimeout(midnightTimer);
+  midnightTimer = setTimeout(refreshToday, msUntilNextMidnight());
+}
+function refreshToday(){
+  updateDateHeader();
+  renderAll();
+  scheduleMidnightRefresh();
+}
+scheduleMidnightRefresh();
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState === 'visible') refreshToday();
+});
 
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function pad(n){ return String(n).padStart(2,'0'); }
