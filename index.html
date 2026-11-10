@@ -402,7 +402,7 @@
 
   <section id="tab-hoje" class="active">
     <button type="button" id="consistency-toggle" class="consistency-bar">
-      <span id="consistency-ratio">0/0 esta semana</span>
+      <span id="consistency-ratio">0/0 últimos 7 dias</span>
       <span class="consistency-dot">·</span>
       <span id="consistency-streak">0 dias seguidos</span>
     </button>
@@ -503,7 +503,7 @@
   </section>
 
   <section id="tab-revisao">
-    <h2 class="review-heading">Semana que passou</h2>
+    <h2 class="review-heading">Últimos 7 dias</h2>
     <div class="review-week-stats" id="review-week-stats"></div>
 
     <h2 class="review-heading">Metas sem próximo passo</h2>
@@ -856,6 +856,12 @@ function dateOffset(n){
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 }
 
+// ---- Janela de "semana" da constância e da Revisão ----
+// Aqui "semana" é uma janela ROLANTE: hoje + os 6 dias anteriores (dateOffset(0..6)),
+// recalculada a qualquer momento — não é a semana de calendário (domingo-sábado) que a
+// aba Calendário usa pra desenhar a grade do mês (renderCalendar, que começa no domingo).
+// São dois conceitos diferentes que só coincidem por coincidência em alguns dias — por
+// isso a UI chama este cálculo de "últimos 7 dias", nunca "esta semana".
 function dayStats(dateStr){
   const dayTasks = tasksForDate(dateStr).filter(isCommitment);
   return { date: dateStr, done: dayTasks.filter(t=>t.done).length, total: dayTasks.length };
@@ -899,7 +905,7 @@ function computeStreak(){
 
 function renderConsistency(){
   const w = weekStats();
-  document.getElementById('consistency-ratio').textContent = `${w.done}/${w.total} esta semana`;
+  document.getElementById('consistency-ratio').textContent = `${w.done}/${w.total} últimos 7 dias`;
   const streak = computeStreak();
   document.getElementById('consistency-streak').textContent = `${streak} dia${streak===1?'':'s'} seguido${streak===1?'':'s'}`;
 }
