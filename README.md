@@ -1,10 +1,20 @@
 # Agenda — Rotina & Metas
 
-App pessoal de agenda: rotina diária por horário, lembretes, calendário do mês, metas de longo/médio/curto prazo e um grafo de conexões entre elas. Interface e lógica em HTML, CSS e JavaScript puro (sem Node, sem build) — a sincronização entre aparelhos usa Firebase (Auth + Firestore).
+App pessoal de agenda: rotina diária por horário, lembretes, calendário do mês, metas de longo/médio/curto prazo e um grafo de conexões entre elas. Interface e lógica em HTML, CSS e JavaScript puro (sem Node, sem build, só módulos ES nativos) — a sincronização entre aparelhos usa Firebase (Auth + Firestore).
 
 ## Arquivos
 
-- `index.html` — o app inteiro (interface + lógica)
+- `index.html` — só marcação; carrega `css/app.css` e `js/main.js`
+- `css/app.css` — todo o visual do app
+- `js/` — a lógica, em módulos ES:
+  - `pure.js` — funções puras (sem DOM, sem Firebase): recorrência, constância/streak, migração de dados. É o único módulo com testes automatizados (ver `tests/`).
+  - `firebase.js` — único módulo que importa o SDK do Firebase (Auth + Firestore)
+  - `store.js` — estado compartilhado (tarefas/metas/vínculos) + pub/sub: toda mutação notifica os módulos de UI inscritos, que se re-renderizam
+  - `tasks.js`, `goals.js`, `calendar.js`, `review.js`, `connections.js`, `capture.js` — uma aba/funcionalidade cada (Hoje, Metas, Calendário, Revisão, Conexões, captura rápida)
+  - `ui.js` — cabeçalho, abas, autenticação, indicador de constância, menu de exportar/importar
+  - `main.js` — ponto de entrada: carrega o cache local, inicializa cada módulo, liga a autenticação
+- `tests/` — testes automatizados das funções puras (`node --test`, sem dependências)
+- `package.json` — só pra rodar os testes (`npm test`); o app em si não precisa de `npm install`
 - `manifest.json` — descreve o app para o celular poder "instalar" (nome, ícone, cores)
 - `service-worker.js` — permite o app carregar offline e ser instalado como PWA
 - `firestore.rules` — regra do Firestore: cada usuário só lê/escreve o próprio documento (`users/{uid}`)
@@ -33,6 +43,19 @@ Ou, no VS Code, instale a extensão **Live Server** e clique em "Go Live" com `i
 
 ---
 
+## Testes automatizados
+
+As funções puras (`js/pure.js` — recorrência, constância/streak, migração de dados) têm testes em `tests/`, usando só o runner de testes embutido do Node (`node --test`), sem nenhuma dependência pra instalar:
+
+```bash
+cd agenda-app
+node --test
+```
+
+(ou `npm test`, que roda o mesmo comando). Isso testa só a lógica pura — não substitui testar o app de verdade no navegador (próxima seção) antes de publicar uma mudança.
+
+---
+
 ## 2. Publicar online (para acessar pelo celular)
 
 Para instalar como app no celular, o site precisa estar em HTTPS. A forma mais simples e gratuita é o **GitHub Pages**.
@@ -41,8 +64,8 @@ Para instalar como app no celular, o site precisa estar em HTTPS. A forma mais s
 
 1. Crie uma conta no [github.com](https://github.com) (se ainda não tiver).
 2. Crie um repositório novo (ex: `agenda-app`), público.
-3. Suba os 5 arquivos desta pasta (`index.html`, `manifest.json`, `service-worker.js`, `icon-192.png`, `icon-512.png`) para o repositório:
-   - Pelo site: botão **"Add file" → "Upload files"**, arraste os arquivos, clique em **Commit changes**.
+3. Suba a pasta inteira (`index.html`, `css/`, `js/`, `manifest.json`, `service-worker.js`, `icon-192.png`, `icon-512.png` — `tests/`/`package.json` não precisam ir pro site publicado, mas não tem problema se forem) para o repositório:
+   - Pelo site: botão **"Add file" → "Upload files"**, arraste os arquivos (inclusive as pastas `css` e `js`), clique em **Commit changes**.
    - Ou pelo terminal, se preferir Git:
      ```bash
      cd agenda-app
