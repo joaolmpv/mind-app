@@ -192,6 +192,14 @@
   .user-chip button{background:none;border:1px solid var(--line);color:var(--muted);padding:5px 10px;border-radius:6px;cursor:pointer;font-family:var(--mono);font-size:0.66rem;text-transform:uppercase;letter-spacing:0.5px;}
   .user-chip button:hover{color:var(--alta);border-color:var(--alta);}
 
+  /* ---- Menu discreto de dados (exportar/importar) ---- */
+  .data-menu-wrap{position:relative;}
+  #data-menu-toggle{font-size:0.85rem;padding:5px 8px;letter-spacing:0;text-transform:none;}
+  .data-menu{display:none;flex-direction:column;gap:3px;position:absolute;top:calc(100% + 6px);right:0;background:var(--panel-raised);border:1px solid var(--line);border-radius:8px;padding:6px;min-width:150px;z-index:60;box-shadow:0 4px 14px rgba(0,0,0,0.35);}
+  .data-menu.open{display:flex;}
+  .data-menu button{width:100%;text-align:left;border:none;padding:7px 9px;}
+  .data-menu button:hover{background:var(--brass-dim);color:var(--brass);border-color:transparent;}
+
   /* ---- login/cadastro ---- */
   body.auth-locked #app-content{display:none;}
   body.auth-locked .auth-overlay{display:flex;}
@@ -242,6 +250,22 @@
   .consistency-row:last-child{border-bottom:none;}
   .consistency-row .day-label{color:var(--paper);text-transform:capitalize;}
   .consistency-row .day-count{color:var(--muted);}
+
+  /* ---- Importar dados ---- */
+  .import-overlay{display:none;position:fixed;inset:0;background:rgba(18,24,27,0.75);z-index:90;align-items:center;justify-content:center;padding:20px;}
+  .import-overlay.open{display:flex;}
+  .import-modal{background:var(--panel-raised);border:1px solid var(--line);border-radius:10px;padding:24px;width:100%;max-width:420px;position:relative;}
+  .import-body{color:var(--paper);font-size:0.9rem;line-height:1.5;margin-bottom:18px;}
+  .import-body .import-error{color:var(--alta);}
+  .import-body .import-count-list{margin:10px 0 0 0;padding-left:18px;color:var(--muted);font-family:var(--mono);font-size:0.82rem;}
+  .import-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;}
+  .import-actions button{padding:8px 14px;border-radius:6px;font-size:0.82rem;cursor:pointer;font-family:var(--sans);}
+  .import-actions button.primary{background:var(--brass);color:var(--ink);border:none;font-weight:600;}
+  .import-actions button.primary:hover{background:#DDB434;}
+  .import-actions button.secondary{background:none;border:1px solid var(--line);color:var(--paper);}
+  .import-actions button.secondary:hover{border-color:var(--brass);color:var(--brass);}
+  .import-actions button.cancel{background:none;border:1px solid var(--line);color:var(--muted);}
+  .import-actions button.cancel:hover{color:var(--alta);border-color:var(--alta);}
 
   /* ---- Metas ancoradas em ação ---- */
   .goal-body{flex:1;display:flex;flex-direction:column;gap:5px;min-width:0;}
@@ -378,6 +402,14 @@
       <div class="date" id="today-date"></div>
       <div class="user-chip" id="user-chip">
         <span id="user-email"></span>
+        <div class="data-menu-wrap">
+          <button type="button" id="data-menu-toggle" aria-haspopup="true" aria-expanded="false" aria-label="Dados da conta">⋯</button>
+          <div class="data-menu" id="data-menu">
+            <button type="button" id="export-data-btn">Exportar dados</button>
+            <button type="button" id="import-data-btn">Importar dados</button>
+          </div>
+          <input type="file" id="import-file-input" accept="application/json,.json" style="display:none;" aria-hidden="true">
+        </div>
         <button id="logout-btn">Sair</button>
       </div>
     </div>
@@ -555,6 +587,15 @@
     <button class="cal-panel-close" id="consistency-close" type="button" aria-label="Fechar">×</button>
     <h3 class="consistency-title">Últimos 14 dias</h3>
     <div class="consistency-list" id="consistency-list"></div>
+  </div>
+</div>
+
+<div class="import-overlay" id="import-overlay">
+  <div class="import-modal">
+    <button class="cal-panel-close" id="import-close" type="button" aria-label="Fechar">×</button>
+    <h3 class="consistency-title">Importar dados</h3>
+    <div class="import-body" id="import-body"></div>
+    <div class="import-actions" id="import-actions"></div>
   </div>
 </div>
 
@@ -1116,6 +1157,206 @@ document.getElementById('logout-btn').addEventListener('click', ()=>{
   signOut(auth);
 });
 
+// ---- Menu de dados (exportar/importar) ----
+const dataMenu = document.getElementById('data-menu');
+const dataMenuToggle = document.getElementById('data-menu-toggle');
+function closeDataMenu(){
+  dataMenu.classList.remove('open');
+  dataMenuToggle.setAttribute('aria-expanded', 'false');
+}
+dataMenuToggle.addEventListener('click', e=>{
+  e.stopPropagation();
+  const willOpen = !dataMenu.classList.contains('open');
+  dataMenu.classList.toggle('open', willOpen);
+  dataMenuToggle.setAttribute('aria-expanded', String(willOpen));
+});
+document.addEventListener('click', e=>{
+  if(dataMenu.classList.contains('open') && !e.target.closest('.data-menu-wrap')) closeDataMenu();
+});
+
+// Número da versão do FORMATO do arquivo exportado/importado (não é a versão do app).
+// Hoje só existe a versão 1 (o modelo atual: tasks/goals/links num único documento). Se a
+// Etapa 4 mudar esse modelo, ela precisa: (a) subir esse número, e (b) adicionar um ramo
+// em normalizeImportedData() que converta um arquivo schemaVersion 1 pro formato novo —
+// sem isso, um backup feito antes da Etapa 4 deixaria de poder ser restaurado depois.
+const SCHEMA_VERSION = 1;
+
+function downloadJson(obj, filename){
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function buildExportPayload(){
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    tasks: data.tasks,
+    goals: data.goals,
+    links: data.links || []
+  };
+}
+
+function exportData(){
+  downloadJson(buildExportPayload(), `agenda-backup-${todayStr()}.json`);
+}
+
+function validateImportPayload(parsed){
+  if(!parsed || typeof parsed !== 'object' || Array.isArray(parsed)){
+    return 'Arquivo inválido: o conteúdo não é um objeto JSON.';
+  }
+  const version = parsed.schemaVersion === undefined ? 1 : parsed.schemaVersion;
+  if(typeof version !== 'number' || version > SCHEMA_VERSION){
+    return `Este arquivo foi exportado por uma versão mais nova do app (schemaVersion ${parsed.schemaVersion}), que esta versão não sabe ler.`;
+  }
+  if(parsed.tasks !== undefined && !Array.isArray(parsed.tasks)){
+    return 'Arquivo inválido: "tasks" deveria ser uma lista.';
+  }
+  if(parsed.goals !== undefined && (typeof parsed.goals !== 'object' || parsed.goals === null || Array.isArray(parsed.goals))){
+    return 'Arquivo inválido: "goals" deveria ser um objeto.';
+  }
+  for(const key of ['longo','medio','curto']){
+    if(parsed.goals && parsed.goals[key] !== undefined && !Array.isArray(parsed.goals[key])){
+      return `Arquivo inválido: "goals.${key}" deveria ser uma lista.`;
+    }
+  }
+  if(parsed.links !== undefined && !Array.isArray(parsed.links)){
+    return 'Arquivo inválido: "links" deveria ser uma lista.';
+  }
+  return null;
+}
+
+function normalizeGoalList(list){
+  return (list || [])
+    .filter(g => g && typeof g.text === 'string' && g.text.trim())
+    .map(g => ({ id: g.id || uid(), text: g.text, done: !!g.done, created: g.created || Date.now() }));
+}
+
+// Único lugar que interpreta um arquivo importado, de qualquer schemaVersion conhecida, e
+// devolve tasks/goals/links já no shape atual (createTask garante todo campo de tarefa
+// presente, mesmo vindo de um export antigo ou incompleto).
+function normalizeImportedData(parsed){
+  const tasks = parsed.tasks || [];
+  const goals = parsed.goals || {};
+  const links = parsed.links || [];
+  return {
+    tasks: tasks.map(t => createTask(t)),
+    goals: {
+      longo: normalizeGoalList(goals.longo),
+      medio: normalizeGoalList(goals.medio),
+      curto: normalizeGoalList(goals.curto)
+    },
+    links: links.filter(l => l && l.from && l.to).map(l => ({
+      id: l.id || uid(), from: l.from, to: l.to, label: l.label || null
+    }))
+  };
+}
+
+function mergeById(existingList, incomingList){
+  const byId = new Map((existingList || []).map(item => [item.id, item]));
+  incomingList.forEach(item => byId.set(item.id, item));
+  return [...byId.values()];
+}
+
+function mergeImportedData(normalized){
+  data.tasks = mergeById(data.tasks, normalized.tasks);
+  data.goals = {
+    longo: mergeById(data.goals.longo, normalized.goals.longo),
+    medio: mergeById(data.goals.medio, normalized.goals.medio),
+    curto: mergeById(data.goals.curto, normalized.goals.curto)
+  };
+  data.links = mergeById(data.links, normalized.links);
+}
+
+function replaceAllData(normalized){
+  // Backup automático do estado atual antes de apagá-lo — a única rede de segurança caso
+  // a substituição seja um engano.
+  downloadJson(buildExportPayload(), `agenda-backup-${todayStr()}-antes-de-substituir.json`);
+  data.tasks = normalized.tasks;
+  data.goals = normalized.goals;
+  data.links = normalized.links;
+}
+
+function closeImportOverlay(){
+  document.getElementById('import-overlay').classList.remove('open');
+}
+
+function showImportError(message){
+  document.getElementById('import-body').innerHTML = `<p class="import-error">${escapeHtml(message)}</p>`;
+  document.getElementById('import-actions').innerHTML = `<button type="button" class="secondary" id="import-ack">Entendi</button>`;
+  document.getElementById('import-ack').addEventListener('click', closeImportOverlay);
+  document.getElementById('import-overlay').classList.add('open');
+}
+
+function showImportSummary(normalized){
+  const goalCount = normalized.goals.longo.length + normalized.goals.medio.length + normalized.goals.curto.length;
+  document.getElementById('import-body').innerHTML = `
+    <p>Encontrado no arquivo:</p>
+    <ul class="import-count-list">
+      <li>${normalized.tasks.length} tarefa${normalized.tasks.length===1?'':'s'}</li>
+      <li>${goalCount} meta${goalCount===1?'':'s'}</li>
+      <li>${normalized.links.length} vínculo${normalized.links.length===1?'':'s'}</li>
+    </ul>
+    <p>Como você quer aplicar esses dados?</p>
+  `;
+  document.getElementById('import-actions').innerHTML = `
+    <button type="button" class="cancel" id="import-cancel">Cancelar</button>
+    <button type="button" class="secondary" id="import-merge">Mesclar (por id)</button>
+    <button type="button" class="primary" id="import-replace">Substituir tudo</button>
+  `;
+  document.getElementById('import-cancel').addEventListener('click', closeImportOverlay);
+  document.getElementById('import-merge').addEventListener('click', ()=>{
+    mergeImportedData(normalized);
+    migrateData();
+    save(); renderAll();
+    closeImportOverlay();
+  });
+  document.getElementById('import-replace').addEventListener('click', ()=>{
+    replaceAllData(normalized);
+    migrateData();
+    save(); renderAll();
+    closeImportOverlay();
+  });
+  document.getElementById('import-overlay').classList.add('open');
+}
+
+document.getElementById('export-data-btn').addEventListener('click', ()=>{
+  closeDataMenu();
+  exportData();
+});
+
+const importFileInput = document.getElementById('import-file-input');
+document.getElementById('import-data-btn').addEventListener('click', ()=>{
+  closeDataMenu();
+  importFileInput.value = '';
+  importFileInput.click();
+});
+importFileInput.addEventListener('change', ()=>{
+  const file = importFileInput.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    let parsed;
+    try{ parsed = JSON.parse(reader.result); }
+    catch(e){ showImportError('Arquivo inválido: não é um JSON válido.'); return; }
+    const error = validateImportPayload(parsed);
+    if(error){ showImportError(error); return; }
+    showImportSummary(normalizeImportedData(parsed));
+  };
+  reader.onerror = () => showImportError('Não foi possível ler o arquivo.');
+  reader.readAsText(file);
+});
+document.getElementById('import-close').addEventListener('click', closeImportOverlay);
+document.getElementById('import-overlay').addEventListener('click', e=>{
+  if(e.target.id === 'import-overlay') closeImportOverlay();
+});
+
 // Painel de subtarefas embutido no card (checklist simples, até 5 itens).
 function subtasksPanelHtml(t){
   const subtasks = t.subtasks || [];
@@ -1567,6 +1808,9 @@ document.addEventListener('keydown', e=>{
     firstStepOverlay.classList.remove('open');
     firstStepTaskId = null;
   }
+  const importOverlay = document.getElementById('import-overlay');
+  if(importOverlay.classList.contains('open')) importOverlay.classList.remove('open');
+  if(dataMenu.classList.contains('open')) closeDataMenu();
 });
 document.getElementById('qc-form').addEventListener('submit', e=>{
   e.preventDefault();
