@@ -2,15 +2,14 @@
 // com um campo de texto; o item cai em "Não classificado" (date/time/priority nulos) até
 // alguém clicar em "Classificar" (que entrega pro formulário da aba Hoje, via tasks.js).
 import { createTask } from './pure.js';
-import { getData, save, subscribe } from './store.js';
+import { getTasks, addTask as storeAddTask, removeTask, subscribe } from './store.js';
 import { escapeHtml } from './ui.js';
 import { startClassify } from './tasks.js';
-import { pruneLinksReferencing } from './connections.js';
 
 function renderUnclassified(){
   const section = document.getElementById('unclassified-section');
   const list = document.getElementById('unclassified-list');
-  const items = getData().tasks.filter(t => !t.date);
+  const items = getTasks().filter(t => !t.date);
   if(items.length === 0){
     section.style.display = 'none';
     list.innerHTML = '';
@@ -36,10 +35,7 @@ function renderUnclassified(){
   });
   list.querySelectorAll('.unclassified-del').forEach(btn=>{
     btn.addEventListener('click', e=>{
-      const id = e.target.closest('.unclassified-card').dataset.id;
-      getData().tasks = getData().tasks.filter(t=>t.id!==id);
-      pruneLinksReferencing('tarefa', id);
-      save();
+      removeTask(e.target.closest('.unclassified-card').dataset.id);
     });
   });
 }
@@ -65,8 +61,7 @@ export function initCapture(){
     e.preventDefault();
     const text = qcText.value.trim();
     if(!text) return;
-    getData().tasks.push(createTask({ text }));
-    save();
+    storeAddTask(createTask({ id: crypto.randomUUID(), text }));
     qcOverlay.classList.remove('open');
   });
 

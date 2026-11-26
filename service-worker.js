@@ -1,7 +1,7 @@
 // Suba este número a cada deploy (ver README) — é o que faz o service worker antigo
 // perceber que há uma versão nova e trocar de cache em vez de continuar servindo o código
 // antigo pro usuário que já tinha o app instalado.
-const APP_VERSION = 'v4';
+const APP_VERSION = 'v5';
 const CACHE_NAME = `agenda-cache-${APP_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -15,6 +15,8 @@ const URLS_TO_CACHE = [
   './js/pure.js',
   './js/firebase.js',
   './js/store.js',
+  './js/migration.js',
+  './js/download.js',
   './js/tasks.js',
   './js/goals.js',
   './js/calendar.js',

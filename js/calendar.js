@@ -1,18 +1,44 @@
 // Aba Calendário: grade mensal com pontinhos por categoria + painel lateral do dia
 // selecionado (reaproveita a timeline e o formulário de tarefa de tasks.js).
-import { pad, todayStr, tasksForDate } from './pure.js';
-import { getData, subscribe } from './store.js';
+import { pad, todayStr, dateOffset, tasksForDate } from './pure.js';
+import { getTasks, getCompletionsSet, loadCompletionsForRange, subscribe } from './store.js';
 import {
   renderTimeline, populateAnchorSelect, readAdvancedOptions,
   resetAdvancedOptions, addTask, advancedOptionsHtml, wireAdvancedOptions
 } from './tasks.js';
 
+const COMPLETIONS_WINDOW_DAYS = 120;
+
 let calDate = new Date();
 let selectedDay = null;
+
+// Meses antigos (fora da janela viva de completions) já buscados — sem isso,
+// renderCalendar() rodaria de novo a cada mudança em QUALQUER dado (não só ao navegar o
+// mês), porque loadCompletionsForRange() termina chamando notify(); e isso disparava uma
+// busca nova a cada vez, num loop sem fim enquanto esse mês estivesse na tela.
+const loadedOldMonths = new Set();
+
+// Se o mês sendo exibido termina antes da janela viva de completions (hoje - 120 dias),
+// os "feito" de tarefas recorrentes nesse mês não estariam carregados — busca pontual
+// (uma vez só por mês, não é um listener) e funde no índice em memória.
+function ensureCompletionsLoadedFor(year, month){
+  const monthKey = `${year}-${pad(month+1)}`;
+  if(loadedOldMonths.has(monthKey)) return;
+  const monthStart = `${monthKey}-01`;
+  const nextMonthStart = month === 11
+    ? `${year+1}-01-01`
+    : `${year}-${pad(month+2)}-01`;
+  const windowStart = dateOffset(COMPLETIONS_WINDOW_DAYS);
+  if(nextMonthStart <= windowStart){
+    loadedOldMonths.add(monthKey);
+    loadCompletionsForRange(monthStart, nextMonthStart);
+  }
+}
 
 function renderCalendar(){
   const y = calDate.getFullYear(), m = calDate.getMonth();
   document.getElementById('cal-label').textContent = calDate.toLocaleDateString('pt-BR', { month:'long', year:'numeric' });
+  ensureCompletionsLoadedFor(y, m);
 
   const grid = document.getElementById('cal-grid');
   grid.innerHTML = '';
@@ -26,7 +52,8 @@ function renderCalendar(){
   const firstDayOffset = new Date(y, m, 1).getDay();
   const daysInMonth = new Date(y, m+1, 0).getDate();
   const tStr = todayStr();
-  const tasks = getData().tasks;
+  const tasks = getTasks();
+  const completions = getCompletionsSet();
 
   for(let i=0;i<firstDayOffset;i++){
     const empty = document.createElement('div');
@@ -42,7 +69,7 @@ function renderCalendar(){
     if(key === selectedDay) cls += ' selected';
     cell.className = cls;
 
-    const cats = [...new Set(tasksForDate(tasks, key).map(t=>t.priority))];
+    const cats = [...new Set(tasksForDate(tasks, key, completions).map(t=>t.priority))];
     const order = ['alta','media','baixa','lembrete'];
     const dots = order.filter(c=>cats.includes(c)).map(c=>`<span class="dot dot-${c}"></span>`).join('');
 

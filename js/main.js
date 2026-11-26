@@ -1,9 +1,12 @@
 // Ponto de entrada único (carregado por index.html via <script type="module">). Só
-// orquestra: carrega o cache local, inicializa cada módulo (que se inscreve na store e
-// faz sua primeira renderização a partir desse cache) e só então liga a autenticação —
-// quando ela resolver, a store assume o Firestore como fonte de verdade e notifica todo
-// mundo de novo.
-import { loadLocalCache, initAuth } from './store.js';
+// orquestra: inicializa cada módulo (que se inscreve na store e faz sua primeira
+// renderização, hoje vazia) e liga a autenticação — quando ela resolver, os quatro
+// listeners de coleção (tasks/goals/links/completions) assumem e notificam todo mundo de
+// novo. Diferente da Etapa 3, não há mais um "carregar cache local primeiro": o cache
+// persistente do próprio Firestore (ver js/firebase.js) já devolve dados instantaneamente
+// pelo onSnapshot, mesmo offline — não precisa de um espelho próprio em localStorage pra
+// isso.
+import { initAuth } from './store.js';
 import { initUI } from './ui.js';
 import { initTasks } from './tasks.js';
 import { initGoals } from './goals.js';
@@ -11,8 +14,6 @@ import { initCalendar } from './calendar.js';
 import { initReview } from './review.js';
 import { initConnections } from './connections.js';
 import { initCapture } from './capture.js';
-
-loadLocalCache();
 
 initUI();
 initTasks();

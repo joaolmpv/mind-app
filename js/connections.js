@@ -1,5 +1,5 @@
 // Módulo separado (fora das abas do dia a dia): visualiza e gerencia vínculos entre Metas
-// e Tarefas. `data.links` guarda só os vínculos MANUAIS; os automáticos (goal_id,
+// e Tarefas. `links` guarda só os vínculos MANUAIS; os automáticos (goal_id,
 // anchor_task_id) nunca são duplicados ali — computeGraph() os gera na hora, a partir dos
 // dados que já existem. `type` já aceita 'nota' no modelo, pra um módulo futuro, mesmo
 // sem essa funcionalidade existir ainda.
@@ -7,20 +7,12 @@
 // Ao contrário dos outros módulos, este não se inscreve na store pra re-renderizar
 // automaticamente: o grafo só é (re)desenhado por ação direta do usuário aqui dentro
 // (abrir a tela, criar/remover um vínculo) — mesmo comportamento de antes da separação em
-// módulos.
-import { uid } from './pure.js';
-import { getData, save } from './store.js';
+// módulos. pruneLinksReferencing (ao excluir tarefa/meta) é responsabilidade do store.js
+// agora, não deste módulo.
+import { getTask, getTasks, getGoal, getAllGoals, getLinks, addLink, removeLink } from './store.js';
 import { escapeHtml } from './ui.js';
 
 let selectedConnKey = null;
-
-function findGoal(id){
-  for(const key of ['longo','medio','curto']){
-    const g = (getData().goals[key] || []).find(x=>x.id===id);
-    if(g) return { goal: g, key };
-  }
-  return null;
-}
 
 function splitKey(key){
   const i = key.indexOf(':');
@@ -30,11 +22,11 @@ function splitKey(key){
 function nodeFromKey(key){
   const [type, id] = splitKey(key);
   if(type === 'meta'){
-    const found = findGoal(id);
-    return found ? { type:'meta', id, key, text: found.goal.text } : null;
+    const g = getGoal(id);
+    return g ? { type:'meta', id, key, text: g.text } : null;
   }
   if(type === 'tarefa'){
-    const t = getData().tasks.find(x=>x.id===id);
+    const t = getTask(id);
     return t ? { type:'tarefa', id, key, text: t.text, priority: t.priority, done: t.done } : null;
   }
   return null; // 'nota' — reservado pra um módulo futuro, ainda não existe
@@ -43,28 +35,16 @@ function nodeFromKey(key){
 // Todas as metas + tarefas classificadas (com data), pra buscar como alvo de um vínculo manual.
 function allLinkableItems(){
   const items = [];
-  getData().tasks.forEach(t=>{
+  getTasks().forEach(t=>{
     if(t.date) items.push({ type:'tarefa', id:t.id, key:`tarefa:${t.id}`, text:t.text });
   });
-  ['longo','medio','curto'].forEach(key=>{
-    (getData().goals[key] || []).forEach(g=> items.push({ type:'meta', id:g.id, key:`meta:${g.id}`, text:g.text }));
-  });
+  getAllGoals().forEach(g=> items.push({ type:'meta', id:g.id, key:`meta:${g.id}`, text:g.text }));
   return items;
-}
-
-// Chamada por tasks.js/goals.js ao excluir uma tarefa/meta, pra não deixar vínculo órfão.
-export function pruneLinksReferencing(type, id){
-  const data = getData();
-  if(!data.links || !data.links.length) return;
-  data.links = data.links.filter(l =>
-    !((l.from.type===type && l.from.id===id) || (l.to.type===type && l.to.id===id))
-  );
 }
 
 // Monta nós + arestas (automáticas e manuais). Só entram no grafo itens que têm pelo
 // menos uma conexão — nada isolado aparece, pra manter a visualização limpa.
 function computeGraph(){
-  const data = getData();
   const nodes = new Map();
   const edges = [];
 
@@ -77,7 +57,7 @@ function computeGraph(){
     return key;
   }
 
-  data.tasks.forEach(t=>{
+  getTasks().forEach(t=>{
     if(t.goal_id){
       const gKey = ensureNode('meta', t.goal_id);
       const tKey = ensureNode('tarefa', t.id);
@@ -90,7 +70,7 @@ function computeGraph(){
     }
   });
 
-  (data.links || []).forEach(link=>{
+  getLinks().forEach(link=>{
     const fromKey = ensureNode(link.from.type, link.from.id);
     const toKey = ensureNode(link.to.type, link.to.id);
     if(fromKey && toKey) edges.push({ from: fromKey, to: toKey, kind:'manual', label: link.label || null, linkId: link.id });
@@ -258,9 +238,8 @@ function renderConnectionsPanel(){
   `;
 
   content.querySelectorAll('.conn-link-remove').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      getData().links = getData().links.filter(l=>l.id!==btn.dataset.linkId);
-      save();
+    btn.addEventListener('click', async ()=>{
+      await removeLink(btn.dataset.linkId);
       renderConnectionsGraph();
       renderConnectionsPanel();
     });
@@ -285,9 +264,9 @@ function renderConnectionsPanel(){
         const row = document.createElement('div');
         row.className = 'conn-search-row';
         row.textContent = `${it.type==='meta' ? 'Meta: ' : 'Tarefa: '}${it.text}`;
-        row.addEventListener('click', ()=>{
+        row.addEventListener('click', async ()=>{
           const label = document.getElementById('conn-label-input').value.trim();
-          createManualLink(selectedConnKey, it.key, label);
+          await createManualLink(selectedConnKey, it.key, label);
           renderConnectionsGraph();
           renderConnectionsPanel();
         });
@@ -296,18 +275,15 @@ function renderConnectionsPanel(){
   });
 }
 
-function createManualLink(fromKey, toKey, label){
+async function createManualLink(fromKey, toKey, label){
   const [fromType, fromId] = splitKey(fromKey);
   const [toType, toId] = splitKey(toKey);
-  const data = getData();
-  const exists = (data.links || []).some(l =>
+  const exists = getLinks().some(l =>
     (l.from.type===fromType && l.from.id===fromId && l.to.type===toType && l.to.id===toId) ||
     (l.from.type===toType && l.from.id===toId && l.to.type===fromType && l.to.id===fromId)
   );
   if(exists) return;
-  data.links = data.links || [];
-  data.links.push({ id: uid(), from:{type:fromType,id:fromId}, to:{type:toType,id:toId}, label: label || null });
-  save();
+  await addLink({ id: crypto.randomUUID(), from:{type:fromType,id:fromId}, to:{type:toType,id:toId}, label: label || null });
 }
 
 export function initConnections(){

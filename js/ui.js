@@ -2,9 +2,16 @@
 // (formulário + chip de conta), indicador de constância, e o menu de exportar/importar
 // dados. Nada disto é específico de uma aba de conteúdo (essas ficam em tasks/goals/
 // calendar/review/connections/capture.js).
-import { uid, todayStr, dateOffset, weekStats, computeStreak, dayStats, createTask } from './pure.js';
-import { getData, save, subscribe, getCurrentUser, refresh } from './store.js';
-import { loginWithEmail, signupWithEmail, loginWithGoogle, logout, translateAuthError } from './firebase.js';
+import { todayStr, dateOffset, weekStats, computeStreak, dayStats, completionKey, createTask, flattenLegacyGoals, migrateData, migrateTasksV1toV2 } from './pure.js';
+import {
+  getCurrentUser, subscribe, refresh,
+  getTasks, getCompletionsSet, getAllGoals, getLinks, commitBatch
+} from './store.js';
+import {
+  loginWithEmail, signupWithEmail, loginWithGoogle, logout, translateAuthError,
+  fetchAllCompletions, fetchAllIds
+} from './firebase.js';
+import { downloadJson } from './download.js';
 
 export function escapeHtml(s){ const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
 
@@ -110,20 +117,22 @@ function initAuthUI(){
 }
 
 function renderConsistency(){
-  const tasks = getData().tasks;
-  const w = weekStats(tasks);
+  const tasks = getTasks();
+  const completions = getCompletionsSet();
+  const w = weekStats(tasks, completions);
   document.getElementById('consistency-ratio').textContent = `${w.done}/${w.total} últimos 7 dias`;
-  const streak = computeStreak(tasks);
+  const streak = computeStreak(tasks, completions);
   document.getElementById('consistency-streak').textContent = `${streak} dia${streak===1?'':'s'} seguido${streak===1?'':'s'}`;
 }
 
 function initConsistencyUI(){
   document.getElementById('consistency-toggle').addEventListener('click', ()=>{
-    const tasks = getData().tasks;
+    const tasks = getTasks();
+    const completions = getCompletionsSet();
     const list = document.getElementById('consistency-list');
     list.innerHTML = '';
     for(let i=0;i<14;i++){
-      const s = dayStats(tasks, dateOffset(i));
+      const s = dayStats(tasks, dateOffset(i), completions);
       const d = new Date(s.date + 'T00:00:00');
       const label = d.toLocaleDateString('pt-BR', { weekday:'short', day:'2-digit', month:'2-digit' });
       const row = document.createElement('div');
@@ -152,37 +161,27 @@ function initConsistencyUI(){
 // ---- Menu de dados (exportar/importar) ----
 
 // Número da versão do FORMATO do arquivo exportado/importado (não é a versão do app).
-// Hoje só existe a versão 1 (o modelo atual: tasks/goals/links num único documento). Se a
-// Etapa 4 mudar esse modelo, ela precisa: (a) subir esse número, e (b) adicionar um ramo
-// em normalizeImportedData() que converta um arquivo schemaVersion 1 pro formato novo —
-// sem isso, um backup feito antes da Etapa 4 deixaria de poder ser restaurado depois.
-const SCHEMA_VERSION = 1;
+// Hoje é a 2: tasks/goals/links/completions em coleções separadas (ver js/migration.js).
+// Se um futuro schemaVersion 3 mudar o modelo de novo, soma-se um novo ramo em
+// normalizeImportedData() que converta uma versão anterior pro formato novo — sem isso,
+// um backup antigo deixaria de poder ser restaurado. O schemaVersion 1 (anterior à
+// Etapa 4, tudo num documento só) ainda é aceito aqui pelo mesmo motivo.
+const SCHEMA_VERSION = 2;
 
-function downloadJson(obj, filename){
-  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function buildExportPayload(){
-  const data = getData();
+function buildExportPayload(completions){
   return {
     schemaVersion: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
-    tasks: data.tasks,
-    goals: data.goals,
-    links: data.links || []
+    tasks: getTasks(),
+    goals: getAllGoals(),
+    links: getLinks(),
+    completions
   };
 }
 
-function exportData(){
-  downloadJson(buildExportPayload(), `agenda-backup-${todayStr()}.json`);
+async function exportData(){
+  const completions = await fetchAllCompletions(getCurrentUser().uid);
+  downloadJson(buildExportPayload(completions), `agenda-backup-${todayStr()}.json`);
 }
 
 function validateImportPayload(parsed){
@@ -196,71 +195,104 @@ function validateImportPayload(parsed){
   if(parsed.tasks !== undefined && !Array.isArray(parsed.tasks)){
     return 'Arquivo inválido: "tasks" deveria ser uma lista.';
   }
-  if(parsed.goals !== undefined && (typeof parsed.goals !== 'object' || parsed.goals === null || Array.isArray(parsed.goals))){
-    return 'Arquivo inválido: "goals" deveria ser um objeto.';
-  }
-  for(const key of ['longo','medio','curto']){
-    if(parsed.goals && parsed.goals[key] !== undefined && !Array.isArray(parsed.goals[key])){
-      return `Arquivo inválido: "goals.${key}" deveria ser uma lista.`;
-    }
-  }
   if(parsed.links !== undefined && !Array.isArray(parsed.links)){
     return 'Arquivo inválido: "links" deveria ser uma lista.';
+  }
+  if(version === 1){
+    if(parsed.goals !== undefined && (typeof parsed.goals !== 'object' || parsed.goals === null || Array.isArray(parsed.goals))){
+      return 'Arquivo inválido: "goals" deveria ser um objeto.';
+    }
+    for(const key of ['longo','medio','curto']){
+      if(parsed.goals && parsed.goals[key] !== undefined && !Array.isArray(parsed.goals[key])){
+        return `Arquivo inválido: "goals.${key}" deveria ser uma lista.`;
+      }
+    }
+  }else{
+    if(parsed.goals !== undefined && !Array.isArray(parsed.goals)){
+      return 'Arquivo inválido: "goals" deveria ser uma lista.';
+    }
+    if(parsed.completions !== undefined && !Array.isArray(parsed.completions)){
+      return 'Arquivo inválido: "completions" deveria ser uma lista.';
+    }
   }
   return null;
 }
 
-function normalizeGoalList(list){
-  return (list || [])
-    .filter(g => g && typeof g.text === 'string' && g.text.trim())
-    .map(g => ({ id: g.id || uid(), text: g.text, done: !!g.done, created: g.created || Date.now() }));
+function normalizeGoal(g){
+  return { id: g.id || crypto.randomUUID(), horizon: g.horizon, text: g.text, done: !!g.done, created: g.created || Date.now() };
+}
+
+function normalizeLink(l){
+  return { id: l.id || crypto.randomUUID(), from: l.from, to: l.to, label: l.label || null };
 }
 
 // Único lugar que interpreta um arquivo importado, de qualquer schemaVersion conhecida, e
-// devolve tasks/goals/links já no shape atual (createTask garante todo campo de tarefa
-// presente, mesmo vindo de um export antigo ou incompleto).
+// devolve tasks/goals/links/completions já no shape atual. schemaVersion 1 (anterior à
+// Etapa 4) passa pelo mesmo caminho que a migração automática usa (migrateData +
+// migrateTasksV1toV2 + flattenLegacyGoals); schemaVersion 2 só precisa normalizar o shape
+// de cada item (createTask garante todo campo de tarefa presente, mesmo vindo de um
+// export incompleto).
 function normalizeImportedData(parsed){
-  const tasks = parsed.tasks || [];
-  const goals = parsed.goals || {};
-  const links = parsed.links || [];
+  const version = parsed.schemaVersion === undefined ? 1 : parsed.schemaVersion;
+
+  if(version === 1){
+    const legacy = {
+      tasks: parsed.tasks || [],
+      goals: parsed.goals || { longo: [], medio: [], curto: [] },
+      links: parsed.links || []
+    };
+    migrateData(legacy);
+    const { tasks, completions } = migrateTasksV1toV2(legacy.tasks);
+    return {
+      tasks: tasks.map(t => createTask(t)),
+      goals: flattenLegacyGoals(legacy.goals).map(normalizeGoal),
+      links: legacy.links.filter(l => l && l.from && l.to).map(normalizeLink),
+      completions
+    };
+  }
+
   return {
-    tasks: tasks.map(t => createTask(t)),
-    goals: {
-      longo: normalizeGoalList(goals.longo),
-      medio: normalizeGoalList(goals.medio),
-      curto: normalizeGoalList(goals.curto)
-    },
-    links: links.filter(l => l && l.from && l.to).map(l => ({
-      id: l.id || uid(), from: l.from, to: l.to, label: l.label || null
-    }))
+    tasks: (parsed.tasks || []).map(t => createTask(t)),
+    goals: (parsed.goals || []).filter(g => g && typeof g.text === 'string' && g.text.trim()).map(normalizeGoal),
+    links: (parsed.links || []).filter(l => l && l.from && l.to).map(normalizeLink),
+    completions: (parsed.completions || []).filter(c => c && c.taskId && c.date)
   };
 }
 
-function mergeById(existingList, incomingList){
-  const byId = new Map((existingList || []).map(item => [item.id, item]));
-  incomingList.forEach(item => byId.set(item.id, item));
-  return [...byId.values()];
+function toBatchOps(normalized){
+  const ops = [];
+  normalized.tasks.forEach(t=>{ const { id, ...fields } = t; ops.push({ action:'set', collectionName:'tasks', id, data: fields }); });
+  normalized.goals.forEach(g=>{ const { id, ...fields } = g; ops.push({ action:'set', collectionName:'goals', id, data: fields }); });
+  normalized.links.forEach(l=>{ const { id, ...fields } = l; ops.push({ action:'set', collectionName:'links', id, data: fields }); });
+  normalized.completions.forEach(c=>{ ops.push({ action:'set', collectionName:'completions', id: completionKey(c.taskId, c.date), data: { taskId: c.taskId, date: c.date } }); });
+  return ops;
 }
 
-function mergeImportedData(normalized){
-  const data = getData();
-  data.tasks = mergeById(data.tasks, normalized.tasks);
-  data.goals = {
-    longo: mergeById(data.goals.longo, normalized.goals.longo),
-    medio: mergeById(data.goals.medio, normalized.goals.medio),
-    curto: mergeById(data.goals.curto, normalized.goals.curto)
-  };
-  data.links = mergeById(data.links, normalized.links);
+async function mergeImportedData(normalized){
+  await commitBatch(getCurrentUser().uid, toBatchOps(normalized));
 }
 
-function replaceAllData(normalized){
+async function replaceAllData(normalized){
+  const uidVal = getCurrentUser().uid;
+
   // Backup automático do estado atual antes de apagá-lo — a única rede de segurança caso
-  // a substituição seja um engano.
-  downloadJson(buildExportPayload(), `agenda-backup-${todayStr()}-antes-de-substituir.json`);
-  const data = getData();
-  data.tasks = normalized.tasks;
-  data.goals = normalized.goals;
-  data.links = normalized.links;
+  // a substituição seja um engano. Busca TODAS as completions no servidor (não só a
+  // janela viva em memória), pra o backup ficar completo.
+  const currentCompletions = await fetchAllCompletions(uidVal);
+  downloadJson(buildExportPayload(currentCompletions), `agenda-backup-${todayStr()}-antes-de-substituir.json`);
+
+  const [taskIds, goalIds, linkIds, completionIds] = await Promise.all([
+    fetchAllIds(uidVal, 'tasks'), fetchAllIds(uidVal, 'goals'),
+    fetchAllIds(uidVal, 'links'), fetchAllIds(uidVal, 'completions')
+  ]);
+  const deleteOps = [
+    ...taskIds.map(id => ({ action:'delete', collectionName:'tasks', id })),
+    ...goalIds.map(id => ({ action:'delete', collectionName:'goals', id })),
+    ...linkIds.map(id => ({ action:'delete', collectionName:'links', id })),
+    ...completionIds.map(id => ({ action:'delete', collectionName:'completions', id }))
+  ];
+  if(deleteOps.length) await commitBatch(uidVal, deleteOps);
+  await commitBatch(uidVal, toBatchOps(normalized));
 }
 
 function closeImportOverlay(){
@@ -275,12 +307,11 @@ function showImportError(message){
 }
 
 function showImportSummary(normalized){
-  const goalCount = normalized.goals.longo.length + normalized.goals.medio.length + normalized.goals.curto.length;
   document.getElementById('import-body').innerHTML = `
     <p>Encontrado no arquivo:</p>
     <ul class="import-count-list">
       <li>${normalized.tasks.length} tarefa${normalized.tasks.length===1?'':'s'}</li>
-      <li>${goalCount} meta${goalCount===1?'':'s'}</li>
+      <li>${normalized.goals.length} meta${normalized.goals.length===1?'':'s'}</li>
       <li>${normalized.links.length} vínculo${normalized.links.length===1?'':'s'}</li>
     </ul>
     <p>Como você quer aplicar esses dados?</p>
@@ -291,14 +322,12 @@ function showImportSummary(normalized){
     <button type="button" class="primary" id="import-replace">Substituir tudo</button>
   `;
   document.getElementById('import-cancel').addEventListener('click', closeImportOverlay);
-  document.getElementById('import-merge').addEventListener('click', ()=>{
-    mergeImportedData(normalized);
-    save();
+  document.getElementById('import-merge').addEventListener('click', async ()=>{
+    await mergeImportedData(normalized);
     closeImportOverlay();
   });
-  document.getElementById('import-replace').addEventListener('click', ()=>{
-    replaceAllData(normalized);
-    save();
+  document.getElementById('import-replace').addEventListener('click', async ()=>{
+    await replaceAllData(normalized);
     closeImportOverlay();
   });
   document.getElementById('import-overlay').classList.add('open');
@@ -324,9 +353,9 @@ function initDataMenuUI(){
     if(e.key === 'Escape' && dataMenu.classList.contains('open')) closeDataMenu();
   });
 
-  document.getElementById('export-data-btn').addEventListener('click', ()=>{
+  document.getElementById('export-data-btn').addEventListener('click', async ()=>{
     closeDataMenu();
-    exportData();
+    await exportData();
   });
 
   const importFileInput = document.getElementById('import-file-input');

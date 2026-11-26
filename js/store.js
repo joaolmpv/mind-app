@@ -1,94 +1,187 @@
-// Estado compartilhado (tasks/goals/links + usuário atual) e o pub/sub que avisa os
-// módulos de UI quando algo muda. Nenhum outro módulo guarda sua própria cópia de `data`
-// nem toca localStorage/Firestore diretamente — todos passam por aqui.
-import { migrateData } from './pure.js';
-import { watchUserDoc, writeUserDoc, onAuthChange } from './firebase.js';
+// Estado compartilhado: índices em memória (tasksById, goalsById, linksById,
+// completionsSet + os derivados tasksByGoal/anchoredBy) mantidos atualizados por um
+// onSnapshot por coleção, e a API de escrita granular que os módulos de UI chamam no
+// lugar do antigo save() de documento único. Pub/sub igual à Etapa 3: toda escrita re-
+// renderiza quem estiver inscrito — só que agora o gatilho de notify() é o próprio
+// onSnapshot (inclusive pra escrita local, graças ao cache persistente em firebase.js),
+// não a função de escrita em si.
+import { dateOffset, completionKey, buildTasksByGoal, buildAnchoredBy } from './pure.js';
+import {
+  onAuthChange, watchCollection, watchCompletionsWindow, fetchCompletionsRange,
+  fetchCompletionsForTask, setDocument, updateDocument, deleteDocument,
+  setCompletion, clearCompletion, commitBatch
+} from './firebase.js';
 
-const STORAGE_KEY = 'agenda-data';
+// Reexportado pra ui.js montar os lotes de exportar/importar (Etapa 2) sem precisar
+// importar firebase.js diretamente.
+export { commitBatch };
+import { ensureSchemaV2 } from './migration.js';
 
-let data = { tasks: [], goals: { longo: [], medio: [], curto: [] }, links: [] };
+const COMPLETIONS_WINDOW_DAYS = 120;
+
 let currentUser = null;
-let unsubSnapshot = null;
+
+let tasksById = new Map();
+let goalsById = new Map();
+let linksById = new Map();
+let tasksByGoal = new Map();
+let anchoredBy = new Map();
+// Map(completionKey -> {taskId,date}), não Set, pra poder tanto checar "está feito?" em
+// O(1) (getCompletionsSet) quanto listar as completions de verdade (getCompletionsList,
+// usada pelo export de dados).
+let windowCompletions = new Map();
+let extraCompletions = new Map(); // meses antigos buscados sob demanda (Calendário)
+
+let unsubTasks = null, unsubGoals = null, unsubLinks = null, unsubCompletions = null;
+
 const listeners = new Set();
-
-export function getData(){ return data; }
-export function getCurrentUser(){ return currentUser; }
-
-// Cada módulo de UI chama subscribe() uma vez (no seu init) com a função que re-renderiza
-// a própria parte da tela. Toda mutação notifica TODOS os inscritos — mais simples e mais
-// seguro que cada chamador escolher manualmente o que re-renderizar (o jeito antigo já
-// tinha, por exemplo, um save() que sempre recalculava a constância por fora da lista
-// "oficial" de renders; aqui isso é só mais um inscrito como qualquer outro).
 export function subscribe(fn){
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
-
 function notify(){ listeners.forEach(fn => fn()); }
-
-// Re-renderiza tudo sem persistir nada — usado quando o que mudou foi "hoje" (virada do
-// dia), não os dados em si.
+// Re-renderiza tudo sem nenhuma mudança de dado — usado quando o que mudou foi "hoje"
+// (virada do dia).
 export function refresh(){ notify(); }
 
-// Cache local (rascunho instantâneo + fallback offline). O Firestore é a fonte de verdade quando logado.
-export function loadLocalCache(){
-  try{
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if(raw){
-      const parsed = JSON.parse(raw);
-      data.tasks = parsed.tasks || [];
-      data.goals = parsed.goals || { longo: [], medio: [], curto: [] };
-      data.links = parsed.links || [];
-    }
-  }catch(e){
-    console.log('Nenhum dado salvo ainda, começando do zero.');
+export function getCurrentUser(){ return currentUser; }
+
+export function getTasks(){ return [...tasksById.values()]; }
+export function getTasksById(){ return tasksById; }
+export function getTask(id){ return tasksById.get(id); }
+export function getTasksByGoalIndex(){ return tasksByGoal; }
+export function getAnchoredBy(taskId){ return anchoredBy.get(taskId) || []; }
+
+export function getAllGoals(){ return [...goalsById.values()]; }
+export function getGoalsByHorizon(horizon){ return getAllGoals().filter(g => g.horizon === horizon); }
+export function getGoal(id){ return goalsById.get(id); }
+
+export function getLinks(){ return [...linksById.values()]; }
+export function getLink(id){ return linksById.get(id); }
+
+export function getCompletionsSet(){
+  return new Set([...windowCompletions.keys(), ...extraCompletions.keys()]);
+}
+
+export function getCompletionsList(){
+  const byKey = new Map([...windowCompletions, ...extraCompletions]);
+  return [...byKey.values()];
+}
+
+function uid(){ return currentUser && currentUser.uid; }
+
+function stripId(obj){ const { id, ...fields } = obj; return fields; }
+
+// ---- Escrita: tarefas ----
+export async function addTask(taskWithId){
+  await setDocument(uid(), 'tasks', taskWithId.id, stripId(taskWithId));
+}
+
+export async function updateTask(id, patch){
+  await updateDocument(uid(), 'tasks', id, patch);
+}
+
+export async function removeTask(id){
+  const u = uid();
+  await deleteDocument(u, 'tasks', id);
+  await pruneLinksReferencing('tarefa', id);
+  // Apaga qualquer completion dessa tarefa, mesmo fora da janela de 120 dias carregada
+  // em memória — busca sempre no servidor pra garantir limpeza completa (uma recorrente
+  // antiga não deixa resíduo na coleção).
+  const docs = await fetchCompletionsForTask(u, id);
+  if(docs.length){
+    await commitBatch(u, docs.map(d => ({ action: 'delete', collectionName: 'completions', id: completionKey(d.taskId, d.date) })));
   }
-  migrateData(data);
 }
 
-function saveLocalCache(){
-  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
-  catch(e){ console.error('Erro ao salvar cache local:', e); }
+export async function setCompletionState(taskId, dateStr, done){
+  const u = uid();
+  if(done) await setCompletion(u, taskId, dateStr);
+  else await clearCompletion(u, taskId, dateStr);
 }
 
-export async function save(){
-  saveLocalCache();
+// ---- Escrita: metas ----
+export async function addGoal(goalWithId){
+  await setDocument(uid(), 'goals', goalWithId.id, stripId(goalWithId));
+}
+
+export async function updateGoal(id, patch){
+  await updateDocument(uid(), 'goals', id, patch);
+}
+
+export async function removeGoal(id){
+  await deleteDocument(uid(), 'goals', id);
+  await pruneLinksReferencing('meta', id);
+}
+
+// ---- Escrita: vínculos (Conexões) ----
+export async function addLink(linkWithId){
+  await setDocument(uid(), 'links', linkWithId.id, stripId(linkWithId));
+}
+
+export async function removeLink(id){
+  await deleteDocument(uid(), 'links', id);
+}
+
+// Chamada automaticamente por removeTask/removeGoal — nenhum outro módulo precisa mais
+// lembrar de chamar isso separadamente (diferença da Etapa 3, em que cada chamador
+// precisava invocar pruneLinksReferencing por conta própria).
+export async function pruneLinksReferencing(type, id){
+  const matching = getLinks().filter(l =>
+    (l.from.type===type && l.from.id===id) || (l.to.type===type && l.to.id===id)
+  );
+  if(!matching.length) return;
+  await commitBatch(uid(), matching.map(l => ({ action: 'delete', collectionName: 'links', id: l.id })));
+}
+
+// ---- Completions fora da janela viva (Calendário navegando pra um mês antigo) ----
+export async function loadCompletionsForRange(fromDateStr, toDateStrExclusive){
+  const docs = await fetchCompletionsRange(uid(), fromDateStr, toDateStrExclusive);
+  docs.forEach(d => extraCompletions.set(completionKey(d.taskId, d.date), d));
   notify();
-  if(currentUser){
-    try{
-      await writeUserDoc(currentUser.uid, data);
-    }catch(e){
-      console.error('Erro ao sincronizar com a nuvem (dados mantidos localmente):', e);
-    }
-  }
 }
 
-function subscribeUser(uid){
-  if(unsubSnapshot) unsubSnapshot();
-  unsubSnapshot = watchUserDoc(uid, data, remote=>{
-    data.tasks = remote.tasks || [];
-    data.goals = remote.goals || { longo: [], medio: [], curto: [] };
-    data.links = remote.links || [];
-    migrateData(data);
-    saveLocalCache();
+// ---- Boot: liga tudo quando o login resolver, desliga quando deslogar ----
+function subscribeAll(u){
+  unsubTasks = watchCollection(u, 'tasks', list=>{
+    tasksById = new Map(list.map(t => [t.id, t]));
+    tasksByGoal = buildTasksByGoal(list);
+    anchoredBy = buildAnchoredBy(list);
     notify();
-  }, err=>{
-    console.error('Erro na sincronização em tempo real:', err);
-  });
+  }, err => console.error('Erro ao sincronizar tarefas:', err));
+
+  unsubGoals = watchCollection(u, 'goals', list=>{
+    goalsById = new Map(list.map(g => [g.id, g]));
+    notify();
+  }, err => console.error('Erro ao sincronizar metas:', err));
+
+  unsubLinks = watchCollection(u, 'links', list=>{
+    linksById = new Map(list.map(l => [l.id, l]));
+    notify();
+  }, err => console.error('Erro ao sincronizar vínculos:', err));
+
+  unsubCompletions = watchCompletionsWindow(u, dateOffset(COMPLETIONS_WINDOW_DAYS), list=>{
+    windowCompletions = new Map(list.map(c => [completionKey(c.taskId, c.date), c]));
+    notify();
+  }, err => console.error('Erro ao sincronizar conclusões:', err));
 }
 
-function unsubscribeUser(){
-  if(unsubSnapshot){ unsubSnapshot(); unsubSnapshot = null; }
+function unsubscribeAll(){
+  [unsubTasks, unsubGoals, unsubLinks, unsubCompletions].forEach(fn => fn && fn());
+  unsubTasks = unsubGoals = unsubLinks = unsubCompletions = null;
+  tasksById = new Map(); goalsById = new Map(); linksById = new Map();
+  tasksByGoal = new Map(); anchoredBy = new Map();
+  windowCompletions = new Map(); extraCompletions = new Map();
 }
 
-// Liga a store ao estado de autenticação: ao logar, assume o Firestore como fonte de
-// verdade (assina o documento do usuário); ao deslogar, cancela a assinatura. Notifica os
-// módulos de UI em toda mudança, pra que mostrem/escondam o que depende de estar logado.
 export function initAuth(){
   onAuthChange(user=>{
     currentUser = user;
-    if(user){ subscribeUser(user.uid); }
-    else{ unsubscribeUser(); }
+    unsubscribeAll();
+    if(user){
+      subscribeAll(user.uid);
+      ensureSchemaV2(user.uid); // não bloqueia: coleções já sendo assinadas em paralelo
+    }
     notify();
   });
 }

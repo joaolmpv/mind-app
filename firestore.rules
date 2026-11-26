@@ -1,9 +1,59 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Cada usuário só pode ler/escrever o próprio documento em users/{uid}.
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      // Documento de metadados (schemaVersion, createdAt, migration.status) — cada
+      // usuário só lê/escreve o próprio.
+      allow read, write: if isOwner(userId);
+
+      // Leitura liberada pra qualquer subcoleção do próprio usuário (tasks, goals,
+      // links, completions, e qualquer uma futura). A ESCRITA não usa esse wildcard de
+      // propósito: no Firestore, quando mais de um `match` casa o mesmo caminho, vale a
+      // união (OU) das regras — um `allow write` aqui, mesmo só com isOwner(), tornaria
+      // inútil qualquer validação mais específica nos blocos abaixo. Por isso escrita só
+      // é permitida nos matches de cada coleção, logo depois.
+      match /{document=**} {
+        allow read: if isOwner(userId);
+      }
+
+      // Validações MODERADAS — checam enum/tipo/tamanho dos campos que o app de fato usa,
+      // mas não usam keys().hasOnly(): um campo novo que uma versão futura do app passe a
+      // gravar não é rejeitado só por não estar nesta lista.
+      match /tasks/{taskId} {
+        allow delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.priority in ['alta','media','baixa','lembrete', null]
+          && request.resource.data.frequency in ['none','daily','weekly']
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 1000;
+      }
+
+      match /goals/{goalId} {
+        allow delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.horizon in ['longo','medio','curto']
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 1000;
+      }
+
+      match /links/{linkId} {
+        allow delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.from.type in ['meta','tarefa','nota']
+          && request.resource.data.to.type in ['meta','tarefa','nota'];
+      }
+
+      match /completions/{completionId} {
+        allow delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.taskId is string
+          && request.resource.data.date is string;
+      }
     }
   }
 }

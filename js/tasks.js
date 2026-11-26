@@ -3,9 +3,11 @@
 // recorrência/âncora, subtarefas, foco do dia. Calendário e Revisão reaproveitam boa
 // parte disto (addTask, opções avançadas, renderTimeline) pelos próprios formulários.
 import { uid, todayStr, tasksForDate, effectiveTime, createTask } from './pure.js';
-import { getData, save, subscribe } from './store.js';
+import {
+  getTask, getTasks, getTasksById, getCompletionsSet, getGoal,
+  addTask as storeAddTask, updateTask, removeTask, setCompletionState, subscribe
+} from './store.js';
 import { escapeHtml, switchToHoje } from './ui.js';
-import { pruneLinksReferencing } from './connections.js';
 
 const PRIORITIES = ['alta','media','baixa','lembrete'];
 
@@ -15,11 +17,13 @@ let firstStepTaskId = null;
 let firstStepOccurrence = null;
 let focusMode = localStorage.getItem('agenda-focus-mode');
 focusMode = focusMode === null ? true : focusMode === 'on';
-// { type: 'classify', taskId } | { type: 'goal-link', goalId, goalKey }
+// { type: 'classify', taskId } | { type: 'goal-link', goalId }
 let formMode = null;
 
+function isRecurring(t){ return !!(t.frequency && t.frequency !== 'none'); }
+
 function timeColumnHtml(t){
-  const recurIcon = (t.frequency && t.frequency !== 'none') ? '<span class="recur-icon" title="Recorrente">↻</span>' : '';
+  const recurIcon = isRecurring(t) ? '<span class="recur-icon" title="Recorrente">↻</span>' : '';
   if(t.anchor_task_id){
     return `<span class="anchor-marker">→</span>${recurIcon}`;
   }
@@ -28,7 +32,7 @@ function timeColumnHtml(t){
 
 function anchorNoteHtml(t){
   if(!t.anchor_task_id) return '';
-  const anchor = getData().tasks.find(x=>x.id===t.anchor_task_id);
+  const anchor = getTasksById().get(t.anchor_task_id);
   const label = anchor ? escapeHtml(anchor.text) : 'tarefa removida';
   return `<div class="anchor-note">depois de ${label}</div>`;
 }
@@ -85,7 +89,7 @@ export function populateAnchorSelect(prefix, dateStr, excludeId){
   if(!sel) return;
   const current = sel.value;
   sel.innerHTML = '<option value="">Nenhuma</option>';
-  tasksForDate(getData().tasks, dateStr || todayStr()).filter(t => t.id !== excludeId && !t.anchor_task_id).forEach(t=>{
+  tasksForDate(getTasks(), dateStr || todayStr(), getCompletionsSet()).filter(t => t.id !== excludeId && !t.anchor_task_id).forEach(t=>{
     const opt = document.createElement('option');
     opt.value = t.id;
     opt.textContent = `${t.time} · ${t.text}`;
@@ -208,14 +212,16 @@ function renderSpineInto(container, sortedTasks){
 // Escolhe a tarefa em destaque no modo Foco: a próxima pendente por horário efetivo (ou,
 // se todas as pendentes já passaram do horário atual, a mais recente entre as atrasadas).
 function getFocusTask(dateStr){
-  const tasks = getData().tasks;
+  const tasks = getTasks();
+  const tasksById = getTasksById();
+  const completions = getCompletionsSet();
   const now = `${String(new Date().getHours()).padStart(2,'0')}:${String(new Date().getMinutes()).padStart(2,'0')}`;
-  const undone = tasksForDate(tasks, dateStr).filter(t => !t.done && t.time);
+  const undone = tasksForDate(tasks, dateStr, completions).filter(t => !t.done && t.time);
   if(undone.length === 0) return null;
-  const byEffTime = (a,b)=> effectiveTime(tasks,a).localeCompare(effectiveTime(tasks,b));
-  const upcoming = undone.filter(t => effectiveTime(tasks,t) >= now).sort(byEffTime);
+  const byEffTime = (a,b)=> effectiveTime(tasksById,a).localeCompare(effectiveTime(tasksById,b));
+  const upcoming = undone.filter(t => effectiveTime(tasksById,t) >= now).sort(byEffTime);
   if(upcoming.length) return upcoming[0];
-  return [...undone].sort((a,b)=> effectiveTime(tasks,b).localeCompare(effectiveTime(tasks,a)))[0];
+  return [...undone].sort((a,b)=> effectiveTime(tasksById,b).localeCompare(effectiveTime(tasksById,a)))[0];
 }
 
 export function renderTimeline(containerId, dateStr){
@@ -236,13 +242,15 @@ export function renderTimeline(containerId, dateStr){
     populateAnchorSelect('new', activeDate, formMode && formMode.type === 'classify' ? formMode.taskId : null);
   }
 
-  const tasks = getData().tasks;
-  const dayTasks = tasksForDate(tasks, dateStr);
+  const tasks = getTasks();
+  const completions = getCompletionsSet();
+  const tasksById = getTasksById();
+  const dayTasks = tasksForDate(tasks, dateStr, completions);
   if(dayTasks.length === 0){
     wrap.innerHTML = '<div class="empty-slot">Nada anotado para este dia ainda.</div>';
     return;
   }
-  const sorted = [...dayTasks].sort((a,b)=> effectiveTime(tasks,a).localeCompare(effectiveTime(tasks,b)));
+  const sorted = [...dayTasks].sort((a,b)=> effectiveTime(tasksById,a).localeCompare(effectiveTime(tasksById,b)));
 
   const focusTask = (isHojeFocusable && focusMode) ? getFocusTask(dateStr) : null;
 
@@ -271,24 +279,16 @@ export function renderTimeline(containerId, dateStr){
       const card = e.target.closest('.task-card');
       const id = card.dataset.id;
       const occ = card.dataset.occurrence;
-      const task = getData().tasks.find(t=>t.id===id);
-      if(task){
-        if(occ === task.date){
-          task.done = e.target.checked;
-        }else{
-          task.completions = task.completions || {};
-          task.completions[occ] = e.target.checked;
-        }
-        save();
-      }
+      const task = getTask(id);
+      if(!task) return;
+      if(isRecurring(task)) setCompletionState(id, occ, e.target.checked);
+      else updateTask(id, { done: e.target.checked });
     });
   });
   wrap.querySelectorAll('.task-del').forEach(btn=>{
     btn.addEventListener('click', e=>{
       const id = e.target.closest('.task-card').dataset.id;
-      getData().tasks = getData().tasks.filter(t=>t.id!==id);
-      pruneLinksReferencing('tarefa', id);
-      save();
+      removeTask(id);
     });
   });
   wrap.querySelectorAll('.task-edit').forEach(btn=>{
@@ -313,28 +313,27 @@ export function renderTimeline(containerId, dateStr){
     btn.addEventListener('click', e=>{
       const card = e.target.closest('.task-card');
       const id = card.dataset.id;
-      const task = getData().tasks.find(t=>t.id===id);
+      const task = getTask(id);
       const newTime = card.querySelector('.edit-time').value;
       const newText = card.querySelector('.edit-text').value.trim();
       const newPriority = card.querySelector('.edit-priority').value;
       if(task && newText && newTime){
-        task.time = newTime; task.text = newText; task.priority = newPriority;
         const adv = readAdvancedOptions('edit');
-        task.frequency = adv.frequency;
-        task.days = adv.days;
-        task.anchor_task_id = adv.anchorTaskId;
-        task.dificil = adv.dificil;
-        if(!task.completions) task.completions = {};
+        updateTask(id, {
+          time: newTime, text: newText, priority: newPriority,
+          frequency: adv.frequency, days: adv.days,
+          anchor_task_id: adv.anchorTaskId, dificil: adv.dificil
+        });
       }
       editingTaskId = null;
-      save();
+      renderTimeline(containerId, dateStr);
     });
   });
 
   // Opções avançadas do formulário de edição inline: reconstruído a cada render, então
   // precisa ser religado e repopulado toda vez que a tarefa em edição está nesta timeline.
   if(editingTaskId && document.getElementById('edit-freq')){
-    const et = getData().tasks.find(x=>x.id===editingTaskId);
+    const et = getTask(editingTaskId);
     if(et){
       wireAdvancedOptions('edit');
       setAdvancedOptions('edit', et);
@@ -358,26 +357,24 @@ export function renderTimeline(containerId, dateStr){
   wrap.querySelectorAll('.subtask-check').forEach(cb=>{
     cb.addEventListener('change', e=>{
       const { taskId, subId } = e.target.dataset;
-      const task = getData().tasks.find(x=>x.id===taskId);
+      const task = getTask(taskId);
       const sub = task && (task.subtasks||[]).find(s=>s.id===subId);
-      if(sub){
-        sub.done = e.target.checked;
-        if(task.subtasks.length && task.subtasks.every(s=>s.done)){
-          // marca concluída a ocorrência sendo vista (raiz ou, se recorrente, o dia certo)
-          if(dateStr === task.date){ task.done = true; }
-          else{ task.completions = task.completions || {}; task.completions[dateStr] = true; }
-        }
-        save();
+      if(!sub) return;
+      const newSubtasks = task.subtasks.map(s => s.id===subId ? { ...s, done: e.target.checked } : s);
+      updateTask(taskId, { subtasks: newSubtasks });
+      if(newSubtasks.length && newSubtasks.every(s=>s.done)){
+        // marca concluída a ocorrência sendo vista (recorrente -> completions; não-recorrente -> done)
+        if(isRecurring(task)) setCompletionState(taskId, dateStr, true);
+        else updateTask(taskId, { done: true });
       }
     });
   });
   wrap.querySelectorAll('.subtask-del').forEach(btn=>{
     btn.addEventListener('click', e=>{
       const { taskId, subId } = e.target.dataset;
-      const task = getData().tasks.find(x=>x.id===taskId);
+      const task = getTask(taskId);
       if(task){
-        task.subtasks = (task.subtasks||[]).filter(s=>s.id!==subId);
-        save();
+        updateTask(taskId, { subtasks: (task.subtasks||[]).filter(s=>s.id!==subId) });
       }
     });
   });
@@ -386,12 +383,11 @@ export function renderTimeline(containerId, dateStr){
       const taskId = e.target.dataset.taskId;
       const input = wrap.querySelector(`.subtask-input[data-task-id="${taskId}"]`);
       const text = input.value.trim();
-      const task = getData().tasks.find(x=>x.id===taskId);
+      const task = getTask(taskId);
       if(!text || !task) return;
-      task.subtasks = task.subtasks || [];
-      if(task.subtasks.length >= 5) return;
-      task.subtasks.push({ id: uid(), text, done:false });
-      save();
+      const subtasks = task.subtasks || [];
+      if(subtasks.length >= 5) return;
+      updateTask(taskId, { subtasks: [...subtasks, { id: uid(), text, done:false }] });
     });
   });
   wrap.querySelectorAll('.subtask-input').forEach(inp=>{
@@ -404,15 +400,16 @@ export function renderTimeline(containerId, dateStr){
 export function addTask(dateStr, time, priority, text, opts){
   if(!text || !time || !dateStr) return;
   opts = opts || {};
-  getData().tasks.push(createTask({
+  const task = createTask({
+    id: crypto.randomUUID(),
     date: dateStr, time, priority, text,
     goal_id: opts.goalId || null,
     frequency: opts.frequency || 'none',
     days: opts.days || [],
     anchor_task_id: opts.anchorTaskId || null,
     dificil: !!opts.dificil
-  }));
-  save();
+  });
+  storeAddTask(task);
 }
 
 // ---- Não classificado (captura rápida) + vínculo de meta: ambos reaproveitam o add-form
@@ -429,7 +426,7 @@ function exitFormMode(){
 }
 
 export function startClassify(taskId){
-  const t = getData().tasks.find(x=>x.id===taskId);
+  const t = getTask(taskId);
   if(!t) return;
   formMode = { type:'classify', taskId };
   document.getElementById('new-date').style.display = 'inline-block';
@@ -446,9 +443,9 @@ export function startClassify(taskId){
   document.getElementById('new-text').focus();
 }
 
-export function startGoalLink(goalId, goalKey){
-  const goal = getData().goals[goalKey].find(g=>g.id===goalId);
-  formMode = { type:'goal-link', goalId, goalKey };
+export function startGoalLink(goalId){
+  const goal = getGoal(goalId);
+  formMode = { type:'goal-link', goalId };
   switchToHoje();
   document.getElementById('new-date').style.display = 'inline-block';
   document.getElementById('new-date').value = todayStr();
@@ -469,7 +466,7 @@ export function startGoalLink(goalId, goalKey){
 // Visão isolada: mostra só o próximo subtask não concluído, nada mais na tela, pra
 // reduzir a carga de decisão. Fecha depois de marcar "Feito" (não encadeia pro próximo).
 function openFirstStep(taskId, occurrence){
-  const task = getData().tasks.find(x=>x.id===taskId);
+  const task = getTask(taskId);
   if(!task) return;
   const next = (task.subtasks||[]).find(s=>!s.done);
   if(!next) return;
@@ -492,15 +489,15 @@ export function initTasks(){
 
     if(formMode && formMode.type === 'classify'){
       const dateVal = document.getElementById('new-date').value || todayStr();
-      const t = getData().tasks.find(x=>x.id===formMode.taskId);
+      const t = getTask(formMode.taskId);
       if(t && text && time){
-        t.date = dateVal; t.time = time; t.priority = priority; t.text = text;
         const adv = readAdvancedOptions('new');
-        t.frequency = adv.frequency; t.days = adv.days;
-        t.anchor_task_id = adv.anchorTaskId; t.dificil = adv.dificil;
-        Object.assign(t, createTask(t));
+        updateTask(formMode.taskId, {
+          date: dateVal, time, priority, text,
+          frequency: adv.frequency, days: adv.days,
+          anchor_task_id: adv.anchorTaskId, dificil: adv.dificil
+        });
         exitFormMode();
-        save();
       }
       return;
     }
@@ -531,16 +528,16 @@ export function initTasks(){
   });
 
   document.getElementById('first-step-done').addEventListener('click', ()=>{
-    const task = getData().tasks.find(x=>x.id===firstStepTaskId);
+    const task = getTask(firstStepTaskId);
     if(task){
       const next = (task.subtasks||[]).find(s=>!s.done);
       if(next){
-        next.done = true;
-        if(task.subtasks.length && task.subtasks.every(s=>s.done)){
-          if(firstStepOccurrence === task.date){ task.done = true; }
-          else{ task.completions = task.completions || {}; task.completions[firstStepOccurrence] = true; }
+        const newSubtasks = task.subtasks.map(s => s.id===next.id ? { ...s, done:true } : s);
+        updateTask(firstStepTaskId, { subtasks: newSubtasks });
+        if(newSubtasks.length && newSubtasks.every(s=>s.done)){
+          if(isRecurring(task)) setCompletionState(firstStepTaskId, firstStepOccurrence, true);
+          else updateTask(firstStepTaskId, { done: true });
         }
-        save();
       }
     }
     document.getElementById('first-step-overlay').classList.remove('open');
